@@ -632,7 +632,7 @@
       <button class="header-action" id="signup-open" type="button">Sign up</button>
       <button class="header-action" id="login-open" type="button">Login</button>
       <button class="header-action" id="logout-button" type="button" hidden>Logout</button>
-      <button class="header-action" id="admin-open" type="button">Admin sign-up</button>
+      <button class="header-action" id="admin-open" type="button">Admin login</button>
       <button class="cart-button" id="cart-open" type="button" aria-label="Open shopping cart">Cart <strong id="cart-count">0</strong></button>
     </div>
     </header>
@@ -679,6 +679,7 @@
     </section>
 
     <p class="product-count" id="product-count" aria-live="polite"></p>
+    <p class="product-count" id="store-status" role="status" hidden></p>
     <section class="products" id="products" aria-label="Products"></section>
 
   </main>
@@ -780,11 +781,8 @@
       <button class="modal-close" type="button" data-close="signup-dialog" aria-label="Close sign up">×</button>
     </div>
     <div class="modal-content">
-      <p class="demo-notice">Choose a customer or admin ID. Passwords are hashed, but accounts stay in this browser; open admin registration is not secure for a live store.</p>
+      <p class="demo-notice">Customer accounts use Firebase Authentication. Admin access is granted separately by the project owner; public admin signup is disabled.</p>
       <form class="modal-form" id="signup-form">
-        <label for="signup-role">Account type
-          <select id="signup-role" name="role" required><option value="customer">Customer</option><option value="admin">Admin</option></select>
-        </label>
         <label>Name<input name="name" autocomplete="name" required></label>
         <label>Email<input name="email" type="email" autocomplete="email" required></label>
         <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
@@ -800,7 +798,7 @@
       <button class="modal-close" type="button" data-close="login-dialog" aria-label="Close login">×</button>
     </div>
     <div class="modal-content">
-      <p class="demo-notice">Use your account ID or email and password on this browser.</p>
+      <p class="demo-notice">Log in with your email and password.</p>
       <form class="modal-form" id="login-form">
         <label>Account ID or email<input name="identity" autocomplete="username" required></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
@@ -816,7 +814,15 @@
       <button class="modal-close" type="button" data-close="admin-dialog" aria-label="Close admin panel">×</button>
     </div>
     <div class="modal-content">
-      <p class="demo-notice">Demo admin changes are saved in this browser only. Add an authenticated backend before using this panel for a live store.</p>
+      <p class="demo-notice">Admin-only tools. Changes are shared through Firebase. Customer deletion here disables storefront access; removing a Firebase Authentication account requires the project owner.</p>
+      <section class="delivery-admin" aria-label="Store summary">
+        <h3>Store summary</h3>
+        <p id="admin-summary">Loading summary…</p>
+      </section>
+      <section class="delivery-admin" aria-labelledby="admin-users-title">
+        <h3 id="admin-users-title">Customer accounts</h3>
+        <div class="admin-product-list" id="admin-user-list"></div>
+      </section>
       <form class="modal-form" id="admin-product-form">
         <input type="hidden" name="id">
         <label>Product name<input name="name" required maxlength="80"></label>
@@ -857,7 +863,39 @@
     <span>Everything you need, all in one place.</span>
   </footer>
 
-  <script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import {
+      createUserWithEmailAndPassword,
+      getAuth,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      signOut,
+      updateProfile
+    } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+    import {
+      collection,
+      deleteDoc,
+      doc,
+      getDoc,
+      getDocs,
+      getFirestore,
+      serverTimestamp,
+      setDoc,
+      updateDoc
+    } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+    const firebaseApp = initializeApp({
+      apiKey: "AIzaSyBkSkgyv0wXaKf0anuKu791TwTMGeUGKlw",
+      authDomain: "shobkichu-com-bd.firebaseapp.com",
+      projectId: "shobkichu-com-bd",
+      storageBucket: "shobkichu-com-bd.firebasestorage.app",
+      messagingSenderId: "676208176017",
+      appId: "1:676208176017:web:315b63794c22c03c6ac830",
+      measurementId: "G-6KEPC4YN76"
+    });
+    const auth = getAuth(firebaseApp);
+    const db = getFirestore(firebaseApp);
     const defaultProducts = [
       { name: "Everyday Tote", category: "Accessories", price: 38, description: "A sturdy carryall for wherever the day takes you.", badge: "Bestseller", image: "photo-1590874103328-eac38a683ce7", alt: "Natural canvas tote bag" },
       { name: "Stoneware Vase", category: "Home", price: 52, description: "Hand-finished ceramic with an easy, organic shape.", badge: "Handmade", image: "photo-1578500494198-246f612d3b3d", alt: "Sculptural ceramic vase" },
@@ -880,61 +918,12 @@
       return `product-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     }
 
-    function makeAccountId(role) {
-      const prefix = role === "admin" ? "ADM" : "CUS";
-      return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    }
-
-    function toHex(bytes) {
-      return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
-    }
-
-    async function derivePasswordHash(password, salt) {
-      if (!crypto.subtle) throw new Error("Secure password hashing is unavailable in this browser.");
-      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-      const result = await crypto.subtle.deriveBits({
-        name: "PBKDF2",
-        salt,
-        iterations: 210000,
-        hash: "SHA-256"
-      }, key, 256);
-      return toHex(new Uint8Array(result));
-    }
-
-    async function createPasswordRecord(password) {
-      const salt = crypto.getRandomValues(new Uint8Array(16));
-      return {
-        passwordSalt: toHex(salt),
-        passwordHash: await derivePasswordHash(password, salt)
-      };
-    }
-
-    async function verifyPassword(password, account) {
-      const salt = new Uint8Array(account.passwordSalt.match(/.{2}/g).map(byte => parseInt(byte, 16)));
-      return (await derivePasswordHash(password, salt)) === account.passwordHash;
-    }
-
     function loadProducts() {
       const withIds = items => items.map((product, index) => ({
         ...product,
         id: typeof product.id === "string" && product.id ? product.id : `default-${index + 1}`
       }));
-      try {
-        const saved = localStorage.getItem("shobkichu-products");
-        if (!saved) return withIds(defaultProducts);
-        const parsed = JSON.parse(saved);
-        if (!Array.isArray(parsed)) throw new Error("Saved product list is not an array.");
-        if (parsed.some(product =>
-          !product || typeof product.name !== "string" || typeof product.category !== "string" ||
-          typeof product.description !== "string" || typeof product.image !== "string" ||
-          (product.gallery != null && (!Array.isArray(product.gallery) || product.gallery.some(image => typeof image !== "string"))) ||
-          !Number.isFinite(Number(product.price)) || Number(product.price) <= 0
-        )) throw new Error("Saved product list contains invalid product data.");
-        return withIds(parsed);
-      } catch (error) {
-        console.error("Could not load saved products.", error);
-        return withIds(defaultProducts);
-      }
+      return withIds(defaultProducts);
     }
 
     function loadCart() {
@@ -969,40 +958,10 @@
       }
     }
 
-    function loadAccounts() {
-      try {
-        const saved = localStorage.getItem("shobkichu-accounts");
-        if (!saved) return [];
-        const parsed = JSON.parse(saved);
-        if (!Array.isArray(parsed) || parsed.some(account =>
-          !account || typeof account.id !== "string" ||
-          !["admin", "customer"].includes(account.role) ||
-          typeof account.name !== "string" || typeof account.email !== "string" ||
-          typeof account.passwordSalt !== "string" || typeof account.passwordHash !== "string"
-        )) throw new Error("Saved account list is invalid.");
-        return parsed;
-      } catch (error) {
-        console.error("Could not load saved accounts.", error);
-        return [];
-      }
-    }
-
-    function loadCurrentUser(accountList) {
-      try {
-        const id = localStorage.getItem("shobkichu-session");
-        const account = accountList.find(item => item.id === id);
-        return account ? { id: account.id, role: account.role, name: account.name, email: account.email } : null;
-      } catch (error) {
-        console.error("Could not load the current login session.", error);
-        return null;
-      }
-    }
-
     let products = loadProducts();
     let cartItems = loadCart();
     let deliveryCharges = loadDeliveryCharges();
-    let accounts = loadAccounts();
-    let currentUser = loadCurrentUser(accounts);
+    let currentUser = null;
     let activeOrder = null;
     let activeProductId = null;
     let detailQuantity = 1;
@@ -1093,14 +1052,11 @@
     }
 
     function persistProducts() {
-      try {
-        localStorage.setItem("shobkichu-products", JSON.stringify(products));
-        return true;
-      } catch (error) {
-        console.error("Could not save products in this browser.", error);
-        document.querySelector("#admin-status").textContent = "Could not save products in this browser.";
-        return false;
-      }
+      renderProducts();
+      renderAdminProducts();
+      updateCartCount();
+      renderCart();
+      return true;
     }
 
     function persistCart() {
@@ -1279,13 +1235,77 @@
     }
 
     function saveAndRenderProducts() {
-      const saved = persistProducts();
-      renderProducts();
-      renderAdminProducts();
-      updateCartCount();
-      renderCart();
-      return saved;
+      return persistProducts();
     }
+
+    async function loadCloudStorefront() {
+      try {
+        const snapshot = await getDocs(collection(db, "products"));
+        const merged = new Map(loadProducts().map(product => [product.id, product]));
+        snapshot.forEach(item => {
+          const product = { ...item.data(), id: item.id };
+          if (product.deleted) merged.delete(item.id);
+          else merged.set(item.id, product);
+        });
+        products = [...merged.values()];
+        const deliverySnapshot = await getDoc(doc(db, "settings", "delivery"));
+        if (deliverySnapshot.exists()) {
+          const settings = deliverySnapshot.data();
+          if (Number.isFinite(settings.standard) && settings.standard >= 0 &&
+              Number.isFinite(settings.express) && settings.express >= 0) {
+            deliveryCharges = { standard: settings.standard, express: settings.express };
+          }
+        }
+        document.querySelector("#store-status").hidden = true;
+      } catch (error) {
+        console.error("Could not load shared Firebase store data.", error);
+        const status = document.querySelector("#store-status");
+        status.textContent = "Showing sample products until Firebase Firestore is configured.";
+        status.hidden = false;
+      }
+      renderProducts();
+      renderCart();
+      renderAdminProducts();
+    }
+
+    async function loadAdminDashboard() {
+      if (currentUser?.role !== "admin") return;
+      try {
+        const usersSnapshot = await getDocs(collection(db, "users"));
+        const users = usersSnapshot.docs.map(item => ({ uid: item.id, ...item.data() }));
+        const activeUsers = users.filter(user => user.role === "customer" && !user.disabled);
+        document.querySelector("#admin-summary").textContent =
+          `${products.length} products · ${activeUsers.length} active customer accounts · ${users.length} total customer profiles`;
+        document.querySelector("#admin-user-list").innerHTML = users.length
+          ? users.map(user => `
+            <div class="admin-product-row">
+              <span>${escapeHTML(user.name || user.email || user.id)} · ${escapeHTML(user.id || user.uid)} · ${user.disabled ? "Disabled" : "Active"}</span>
+              <span class="admin-product-actions">
+                <button class="small-button" type="button" data-toggle-user="${escapeHTML(user.uid)}" data-disabled="${Boolean(user.disabled)}">${user.disabled ? "Enable" : "Disable"}</button>
+              </span>
+            </div>`).join("")
+          : '<p class="empty-cart">No customer accounts yet.</p>';
+      } catch (error) {
+        console.error("Could not load admin dashboard data.", error);
+        document.querySelector("#admin-summary").textContent = "Could not load the dashboard. Check Firestore rules.";
+      }
+    }
+
+    document.querySelector("#admin-user-list").addEventListener("click", async event => {
+      const button = event.target.closest("[data-toggle-user]");
+      if (!button || currentUser?.role !== "admin") return;
+      button.disabled = true;
+      try {
+        await updateDoc(doc(db, "users", button.dataset.toggleUser), {
+          disabled: button.dataset.disabled !== "true"
+        });
+        await loadAdminDashboard();
+      } catch (error) {
+        console.error("Could not disable the customer profile.", error);
+        document.querySelector("#admin-summary").textContent = "Could not disable this account.";
+        button.disabled = false;
+      }
+    });
 
     document.querySelector("#filters").addEventListener("click", event => {
       const button = event.target.closest("[data-category]");
@@ -1420,50 +1440,45 @@
       signupButton.textContent = currentUser ? `Hi, ${currentUser.name}` : "Sign up";
       loginButton.hidden = Boolean(currentUser);
       logoutButton.hidden = !currentUser;
-      adminOpenButton.textContent = currentUser?.role === "admin" ? "Admin panel" : "Admin sign-up";
+      adminOpenButton.textContent = currentUser?.role === "admin" ? "Admin dashboard" : "Admin login";
     }
 
-    if (currentUser) {
-      signupForm.elements.role.value = currentUser.role;
-      signupForm.elements.name.value = currentUser.name;
-      signupForm.elements.email.value = currentUser.email;
-      signupStatus.textContent = `Signed in as ${currentUser.role}. Account ID: ${currentUser.id}`;
-    }
     updateAccountButtons();
     signupButton.addEventListener("click", () => {
-      signupForm.elements.role.value = currentUser?.role || "customer";
-      signupStatus.textContent = currentUser ? `Current account ID: ${currentUser.id}` : "";
-      signupDialog.showModal();
+      if (currentUser) {
+        signupStatus.textContent = `Signed in as ${currentUser.role}. Account ID: ${currentUser.id}`;
+        signupDialog.showModal();
+      } else {
+        signupStatus.textContent = "";
+        signupDialog.showModal();
+      }
     });
     signupForm.addEventListener("submit", async event => {
       event.preventDefault();
-      const role = signupForm.elements.role.value;
+      if (auth.currentUser) {
+        signupStatus.textContent = "Log out before registering another customer account.";
+        return;
+      }
       const name = signupForm.elements.name.value.trim();
       const email = signupForm.elements.email.value.trim().toLowerCase();
       const password = signupForm.elements.password.value;
-      if (accounts.some(account => account.email.toLowerCase() === email)) {
-        signupStatus.textContent = "An account with that email already exists. Please log in.";
-        return;
-      }
       try {
-        const account = {
-          id: makeAccountId(role),
-          role,
+        const credential = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(credential.user, { displayName: name });
+        const profile = {
+          id: `CUS-${credential.user.uid.toUpperCase()}`,
           name,
           email,
-          ...(await createPasswordRecord(password))
+          role: "customer",
+          disabled: false,
+          createdAt: serverTimestamp()
         };
-        const nextAccounts = [...accounts, account];
-        localStorage.setItem("shobkichu-accounts", JSON.stringify(nextAccounts));
-        localStorage.setItem("shobkichu-session", account.id);
-        accounts = nextAccounts;
-        currentUser = { id: account.id, role: account.role, name: account.name, email: account.email };
-        signupForm.elements.password.value = "";
-        updateAccountButtons();
-        signupStatus.textContent = `${role === "admin" ? "Admin" : "Customer"} account created. Your ID is ${account.id}.`;
+        await setDoc(doc(db, "users", credential.user.uid), profile);
+        signupForm.reset();
+        signupStatus.textContent = `Customer account created. Your ID is ${profile.id}.`;
       } catch (error) {
         console.error("Could not create the account.", error);
-        signupStatus.textContent = error.message || "Could not create the account in this browser.";
+        signupStatus.textContent = error.message || "Could not create the Firebase account.";
       }
     });
     loginButton.addEventListener("click", () => {
@@ -1472,38 +1487,24 @@
     });
     loginForm.addEventListener("submit", async event => {
       event.preventDefault();
-      const identity = loginForm.elements.identity.value.trim().toLowerCase();
+      const email = loginForm.elements.identity.value.trim().toLowerCase();
       const password = loginForm.elements.password.value;
-      const account = accounts.find(item =>
-        item.id.toLowerCase() === identity || item.email.toLowerCase() === identity
-      );
-      if (!account) {
-        document.querySelector("#login-status").textContent = "Account not found in this browser.";
-        return;
-      }
       try {
-        if (!await verifyPassword(password, account)) {
-          document.querySelector("#login-status").textContent = "Incorrect password.";
-          return;
-        }
-        localStorage.setItem("shobkichu-session", account.id);
-        currentUser = { id: account.id, role: account.role, name: account.name, email: account.email };
+        const credential = await signInWithEmailAndPassword(auth, email, password);
         loginForm.reset();
-        updateAccountButtons();
-        document.querySelector("#login-status").textContent = `Logged in. Account ID: ${account.id}`;
+        document.querySelector("#login-status").textContent =
+          `Logged in. Account ID: CUS-${credential.user.uid.toUpperCase()}`;
       } catch (error) {
-        console.error("Could not verify the login.", error);
+        console.error("Could not log in to Firebase.", error);
         document.querySelector("#login-status").textContent = error.message || "Could not log in.";
       }
     });
-    logoutButton.addEventListener("click", () => {
+    logoutButton.addEventListener("click", async () => {
       try {
-        localStorage.removeItem("shobkichu-session");
-        currentUser = null;
-        updateAccountButtons();
+        await signOut(auth);
         if (adminDialog.open) adminDialog.close();
       } catch (error) {
-        console.error("Could not log out.", error);
+        console.error("Could not log out from Firebase.", error);
       }
     });
 
@@ -1512,17 +1513,43 @@
     const adminStatus = document.querySelector("#admin-status");
     const adminSave = document.querySelector("#admin-save");
     const adminCancelEdit = document.querySelector("#admin-cancel-edit");
+    onAuthStateChanged(auth, async user => {
+      currentUser = null;
+      updateAccountButtons();
+      if (!user) return;
+      try {
+        const adminSnapshot = await getDoc(doc(db, "admins", user.uid));
+        const isAdmin = adminSnapshot.exists();
+        const profileRef = doc(db, "users", user.uid);
+        const profileSnapshot = isAdmin ? null : await getDoc(profileRef);
+        const profile = profileSnapshot?.exists() ? profileSnapshot.data() : null;
+        if (profile?.disabled) {
+          await signOut(auth);
+          document.querySelector("#login-status").textContent = "This account has been disabled by the store administrator.";
+          return;
+        }
+        const name = profile?.name || user.displayName || user.email || "Customer";
+        const id = `${isAdmin ? "ADM" : "CUS"}-${user.uid.toUpperCase()}`;
+        currentUser = { id, role: isAdmin ? "admin" : "customer", name, email: user.email || "" };
+        updateAccountButtons();
+        signupStatus.textContent = `Signed in as ${currentUser.role}. Account ID: ${currentUser.id}`;
+        if (isAdmin && adminDialog.open) await loadAdminDashboard();
+      } catch (error) {
+        console.error("Could not load the Firebase account profile.", error);
+        document.querySelector("#login-status").textContent = "Could not verify account access. Check Firebase setup and Firestore rules.";
+      }
+    });
     adminOpenButton.addEventListener("click", () => {
       if (currentUser?.role !== "admin") {
-        signupForm.elements.role.value = "admin";
-        signupStatus.textContent = "Create an admin account to open the demo admin panel.";
-        signupDialog.showModal();
+        document.querySelector("#login-status").textContent = "Log in with the admin account to open the dashboard.";
+        loginDialog.showModal();
         return;
       }
       document.querySelector("#delivery-settings-form").elements.standard.value = deliveryCharges.standard;
       document.querySelector("#delivery-settings-form").elements.express.value = deliveryCharges.express;
       renderAdminProducts();
       adminDialog.showModal();
+      loadAdminDashboard();
     });
     adminForm.addEventListener("submit", async event => {
       event.preventDefault();
@@ -1587,20 +1614,30 @@
         adminSave.disabled = false;
         return;
       }
+      if (new TextEncoder().encode(JSON.stringify(product)).length > 800000) {
+        adminStatus.textContent = "Product pictures are too large for Firestore. Use HTTPS image links or smaller pictures.";
+        adminSave.disabled = false;
+        return;
+      }
       const existingIndex = products.findIndex(item => item.id === id);
-      if (existingIndex >= 0) products[existingIndex] = product;
-      else products.unshift(product);
-      const saved = saveAndRenderProducts();
-      adminForm.reset();
-      adminForm.elements.id.value = "";
-      adminSave.textContent = "Add product";
-      adminCancelEdit.hidden = true;
-      adminSave.disabled = false;
-      adminStatus.textContent = saved
-        ? (existingIndex >= 0 ? "Product updated." : "Product added.")
-        : "Product changed for this session but could not be saved in this browser.";
+      try {
+        await setDoc(doc(db, "products", product.id), { ...product, deleted: false, updatedAt: serverTimestamp() });
+        if (existingIndex >= 0) products[existingIndex] = product;
+        else products.unshift(product);
+        saveAndRenderProducts();
+        adminForm.reset();
+        adminForm.elements.id.value = "";
+        adminSave.textContent = "Add product";
+        adminCancelEdit.hidden = true;
+        adminStatus.textContent = existingIndex >= 0 ? "Product updated for all visitors." : "Product added for all visitors.";
+      } catch (error) {
+        console.error("Could not save product to Firebase.", error);
+        adminStatus.textContent = "Could not save the product. Verify admin access and Firestore rules.";
+      } finally {
+        adminSave.disabled = false;
+      }
     });
-    document.querySelector("#admin-product-list").addEventListener("click", event => {
+    document.querySelector("#admin-product-list").addEventListener("click", async event => {
       const editButton = event.target.closest("[data-edit]");
       const deleteButton = event.target.closest("[data-delete]");
       if (editButton) {
@@ -1619,16 +1656,27 @@
         adminStatus.textContent = "";
       }
       if (deleteButton) {
-        products = products.filter(item => item.id !== deleteButton.dataset.delete);
-        delete cartItems[deleteButton.dataset.delete];
-        const saved = saveAndRenderProducts();
-        adminStatus.textContent = saved
-          ? "Product deleted."
-          : "Product deleted for this session but could not be saved in this browser.";
+        const productId = deleteButton.dataset.delete;
+        deleteButton.disabled = true;
+        try {
+          if (productId.startsWith("default-")) {
+            await setDoc(doc(db, "products", productId), { deleted: true, updatedAt: serverTimestamp() });
+          } else {
+            await deleteDoc(doc(db, "products", productId));
+          }
+          products = products.filter(item => item.id !== productId);
+          delete cartItems[productId];
+          saveAndRenderProducts();
+          adminStatus.textContent = "Product deleted for all visitors.";
+        } catch (error) {
+          console.error("Could not delete product from Firebase.", error);
+          adminStatus.textContent = "Could not delete the product. Verify admin access and Firestore rules.";
+          deleteButton.disabled = false;
+        }
       }
     });
     const deliverySettingsForm = document.querySelector("#delivery-settings-form");
-    deliverySettingsForm.addEventListener("submit", event => {
+    deliverySettingsForm.addEventListener("submit", async event => {
       event.preventDefault();
       const nextCharges = {
         standard: Number(deliverySettingsForm.elements.standard.value),
@@ -1640,13 +1688,13 @@
         return;
       }
       try {
-        localStorage.setItem("shobkichu-delivery-charges", JSON.stringify(nextCharges));
+        await setDoc(doc(db, "settings", "delivery"), nextCharges);
         deliveryCharges = nextCharges;
-        document.querySelector("#delivery-admin-status").textContent = "Delivery charges saved for this browser.";
+        document.querySelector("#delivery-admin-status").textContent = "Delivery charges updated for all visitors.";
         updateCheckoutTotals();
       } catch (error) {
-        console.error("Could not save delivery charges.", error);
-        document.querySelector("#delivery-admin-status").textContent = "Could not save delivery charges in this browser.";
+        console.error("Could not save delivery charges to Firebase.", error);
+        document.querySelector("#delivery-admin-status").textContent = "Could not save delivery charges. Verify admin access and Firestore rules.";
       }
     });
     document.querySelector("#delivery-method").addEventListener("change", updateCheckoutTotals);
@@ -1671,6 +1719,7 @@
     renderProducts();
     renderAdminProducts();
     renderCart();
+    loadCloudStorefront();
   </script>
 </body>
 </html>
